@@ -31,6 +31,7 @@ import (
 	"k8s.io/client-go/dynamic/fake"
 	corelisters "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/cache"
+	"k8s.io/client-go/tools/record"
 	extenderv1 "k8s.io/kube-scheduler/extender/v1"
 
 	"github.com/Project-HAMi/HAMi/pkg/device"
@@ -487,4 +488,57 @@ func Test_syncReservations_PodSelectorReleasesWhenMatchingPodBindsReservedDevice
 	s := nominationScheduler(t, bound)
 	phase, _ := withReservations(t, s, r)("r")
 	assert.Equal(t, phase, reservationReleased)
+}
+
+func Test_InspectReservedMemory(t *testing.T) {
+	r := reserving("r", "owner", 6000)
+	owner := asking("owner", 0, 6000)
+	owner.CreationTimestamp = r.CreationTimestamp
+
+	s := nominationScheduler(t, owner)
+	sync := withReservations(t, s, r)
+
+	phase, _ := sync("r")
+	assert.Equal(t, phase, reservationHeld)
+
+	got := s.InspectReservedMemory()
+	assert.DeepEqual(t, got, map[string]map[string]int64{
+		moveNodeX: {reservedGPU: 6000},
+	})
+
+	// Once the owner pod binds, the reservation is released and no longer counted.
+	owner.Spec.NodeName = moveNodeX
+	phase, _ = sync("r")
+	assert.Equal(t, phase, reservationReleased)
+	assert.Equal(t, len(s.InspectReservedMemory()), 0)
+}
+
+func Test_syncReservations_EmitsHeldAndReleasedEvents(t *testing.T) {
+	r := reserving("r", "owner", 6000)
+	owner := asking("owner", 0, 6000)
+	owner.CreationTimestamp = r.CreationTimestamp
+
+	s := nominationScheduler(t, owner)
+	rec := record.NewFakeRecorder(10)
+	s.eventRecorder = rec
+	sync := withReservations(t, s, r)
+
+	phase, _ := sync("r")
+	assert.Equal(t, phase, reservationHeld)
+	select {
+	case ev := <-rec.Events:
+		assert.Assert(t, strings.Contains(ev, EventReasonReservationHeld), ev)
+	default:
+		t.Fatal("expected ReservationHeld event")
+	}
+
+	owner.Spec.NodeName = moveNodeX
+	phase, _ = sync("r")
+	assert.Equal(t, phase, reservationReleased)
+	select {
+	case ev := <-rec.Events:
+		assert.Assert(t, strings.Contains(ev, EventReasonReservationReleased), ev)
+	default:
+		t.Fatal("expected ReservationReleased event")
+	}
 }
