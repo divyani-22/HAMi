@@ -4869,3 +4869,31 @@ func Test_MutateAdmission_RejectsFractionalMemory(t *testing.T) {
 	assert.NilError(t, err)
 	assert.Equal(t, ok, true)
 }
+
+// Kubernetes sets no limit from a request, so memory given only in requests has
+// to be read there. It used to be replaced with the whole card.
+func Test_MutateAdmission_MemoryOnlyInRequests(t *testing.T) {
+	const memory = corev1.ResourceName("huawei.com/Ascend910B3-memory")
+	dev := Devices{config: VNPUConfig{
+		CommonWord:         "Ascend910B3",
+		ResourceName:       "huawei.com/Ascend910B3",
+		ResourceMemoryName: string(memory),
+		MemoryAllocatable:  65536,
+		MemoryCapacity:     65536,
+	}}
+	container := func(raw string) *corev1.Container {
+		return &corev1.Container{Name: "c", Resources: corev1.ResourceRequirements{
+			Limits:   corev1.ResourceList{"huawei.com/Ascend910B3": resource.MustParse("1")},
+			Requests: corev1.ResourceList{memory: resource.MustParse(raw)},
+		}}
+	}
+
+	_, err := dev.MutateAdmission(container("100m"), &corev1.Pod{})
+	assert.ErrorContains(t, err, "is not a plain integer")
+
+	ctr := container("1024")
+	_, err = dev.MutateAdmission(ctr, &corev1.Pod{})
+	assert.NilError(t, err)
+	assert.Equal(t, ctr.Resources.Limits.Name(memory, resource.DecimalSI).Value(), int64(1024))
+	assert.Equal(t, ctr.Resources.Requests.Name(memory, resource.DecimalSI).Value(), int64(1024))
+}
