@@ -564,6 +564,8 @@ func (neuron *AWSNeuronDevices) Fit(devices []*device.DeviceUsage, request devic
 				why = common.CardNotHealth
 			case !device.CheckUUID(pod.GetAnnotations(), copy.ID, AWSNeuronUseUUID, AWSNeuronNoUseUUID, neuron.CommonWord()):
 				why = common.CardUUIDMismatch
+			case copy.Count <= copy.Used:
+				why = common.CardTimeSlicingExhausted
 			case isMutex && copy.Used > 0:
 				why = common.ExclusiveDeviceAllocateConflict
 			}
